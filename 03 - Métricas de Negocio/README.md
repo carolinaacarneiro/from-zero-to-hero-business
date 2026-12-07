@@ -18,7 +18,7 @@
 | Concepto | Qué es |
 |----------|--------|
 | **Notebook** | Una página con **celdas** de texto y de código. Ejecutas cada celda (o todas con **Run all**) |
-| **Cluster** | El cómputo que ejecuta el notebook. Usamos `fromzerotohero_workshop_cluster`, creado por tu administrador |
+| **Cómputo** | La "máquina" que ejecuta el notebook. Usamos **Serverless** (Databricks lo enciende por ti); si tu workspace no lo tiene, el cluster `fromzerotohero_workshop_cluster` creado por tu administrador |
 | **Widget** | Un campo (arriba del notebook o en el panel **Parameters**) para escribir un valor (aquí, tu schema) sin tocar el código |
 | **Metric View** | Una view de Unity Catalog que guarda la **definición oficial** de las métricas: **dimensiones** (por dónde cortar) y **medidas** (qué calcular) |
 | **`MEASURE()`** | La función SQL para pedir una medida por su nombre: `MEASURE(\`Morosidad\`)` |
@@ -35,7 +35,7 @@
 2. Abre tu **Git folder** del curso (`from-zero-to-hero-business`) → carpeta **`03 - Métricas de Negocio`** → notebook **`notebook_metric_views`**
     > ¿No tienes el Git folder? Impórtalo: **Workspace → ⋮ (tres puntos, arriba) → Import → URL** y pega
     > `https://raw.githubusercontent.com/carolinaacarneiro/from-zero-to-hero-business/main/03%20-%20M%C3%A9tricas%20de%20Negocio/notebook_metric_views.py`
-3. Arriba a la derecha, haz clic en **Connect** y elige el cluster **`fromzerotohero_workshop_cluster`**
+3. Arriba a la derecha, haz clic en **Connect** y elige **Serverless** (o el cluster **`fromzerotohero_workshop_cluster`**, si tu workspace no tiene Serverless)
     > Si el cluster está apagado, Databricks lo enciende solo: puede tardar de 3 a 5 minutos la primera vez
 4. Haz clic dentro de la **primera celda de código** y presiona **Shift + Enter**. Aparece el campo **Tu schema** (arriba del notebook o en el panel lateral **Parameters**)
 5. En **Tu schema**, **escribe** tu schema (ej.: `ggarcia`)
@@ -96,7 +96,7 @@ ORDER BY morosidad DESC;
 | Síntoma | Qué hacer |
 |---------|-----------|
 | `Completa el widget` o error de schema vacío | Escribe tu schema en el campo **Tu schema** y vuelve a hacer **Run all** |
-| No aparece `fromzerotohero_workshop_cluster` en **Connect** | Avisa al instructor (falta el permiso `CAN ATTACH TO`) |
+| No aparece `fromzerotohero_workshop_cluster` en **Connect** | Usa **Serverless**. Si tampoco aparece, avisa al instructor (falta el permiso `CAN ATTACH TO` en el cluster) |
 | `METRIC_VIEW` no soportado / error de sintaxis YAML | El cluster debe tener un runtime reciente; avisa al instructor |
 | `UNRESOLVED_COLUMN` al consultar | Revisa las comillas invertidas en los nombres: `` `Segmento` `` |
 

@@ -25,8 +25,9 @@
 # MAGIC ## ▶️ Cómo usarlo (4 pasos)
 # MAGIC
 # MAGIC 1. **Conecta el notebook a un cómputo.** Arriba a la derecha hay un botón **Connect**
-# MAGIC    (o el nombre de un cómputo). Haz clic y elige **`fromzerotohero_workshop_cluster`**.
-# MAGIC    Si no aparece, elige **Serverless**.
+# MAGIC    (o el nombre de un cómputo). Haz clic y elige **Serverless**.
+# MAGIC    Si tu workspace no tiene Serverless, elige **`fromzerotohero_workshop_cluster`** (lo crea tu administrador).
+# MAGIC    Los dos sirven igual para todo el curso.
 # MAGIC    > El **cómputo** es la "máquina" que ejecuta el código. Sin cómputo, el notebook no corre.
 # MAGIC 2. **Ejecuta la celda del Paso 0** (haz clic dentro de ella y presiona **Shift + Enter**).
 # MAGIC    Aparece un campo **Tu schema** (arriba del notebook o en el panel lateral **Parameters**).
@@ -38,8 +39,10 @@
 # MAGIC | | Significa |
 # MAGIC |---|---|
 # MAGIC | 🟢 **Listo** | Tienes todo. ¡Nos vemos en el evento! |
-# MAGIC | 🟡 **Listo con avisos** | Puedes participar; algún ejercicio puede quedar limitado. |
-# MAGIC | 🔴 **Falta algo** | Hay que resolverlo antes del evento (la tabla te dice qué pedirle a tu administrador). |
+# MAGIC | 🟡 **Listo con avisos** | **Estás listo: puedes participar.** Algún ejercicio puntual (por ejemplo, el Ej. 9) puede quedar limitado; el resultado dice cuál. |
+# MAGIC | 🔴 **Falta algo** | Falta algo esencial: hay que resolverlo antes del evento (la tabla te dice qué pedirle a tu administrador). |
+# MAGIC
+# MAGIC Los ítems con ℹ️ son solo informativos y no cambian el resultado.
 # MAGIC
 # MAGIC 5. **Copia el bloque de resumen del final** y envíalo a tu administrador o a tu instructor,
 # MAGIC    aunque todo salga en verde. Así sabemos que estás listo.
@@ -62,7 +65,7 @@ dbutils.widgets.text("schema", "", "Tu schema")
 
 # COMMAND ----------
 
-import re, time
+import os, re, time
 from databricks.sdk import WorkspaceClient
 
 CATALOG = "fromzerotohero"
@@ -78,15 +81,36 @@ try:
     HOST = "https://" + spark.conf.get("spark.databricks.workspaceUrl")
 except Exception:
     HOST = w.config.host.rstrip("/")
-RESULTADOS = []   # (área, verificación, estado, qué hacer)
+RESULTADOS = []   # (área, verificación, estado, qué hacer, tipo, ejercicio afectado)
+# tipo "E" = esencial (si falla: 🔴) · "A" = aviso (solo limita un ejercicio: 🟡) · "I" = informativo (ℹ️)
 
-def registrar(area, nombre, estado, que_hacer=""):
+def registrar(area, nombre, estado, que_hacer="", tipo="E", afecta=""):
     if estado == "🟢":
         que_hacer = ""
-    RESULTADOS.append((area, nombre, estado, que_hacer))
+    elif tipo == "A" and estado == "🔴":
+        estado = "🟡"   # un aviso nunca deja el ambiente en rojo
+    RESULTADOS.append((area, nombre, estado, que_hacer, tipo, afecta))
     print(f"{estado} {area} · {nombre}" + (f"\n     → {que_hacer}" if estado != "🟢" and que_hacer else ""))
 
-print(f"Usuario: {ME}\nSchema : {CATALOG}.{SCHEMA}\nWorkspace: {HOST}")
+# Cómputo: si esta celda corre, el cómputo funciona. Solo informamos cuál es.
+def _corre_en_serverless():
+    if os.environ.get("IS_SERVERLESS", "").upper() == "TRUE":
+        return True
+    try:
+        return not spark.conf.get("spark.databricks.clusterUsageTags.clusterId")
+    except Exception:
+        return True
+SERVERLESS_NB = _corre_en_serverless()
+if SERVERLESS_NB:
+    COMPUTO = "Serverless"
+else:
+    try:
+        COMPUTO = "cluster " + spark.conf.get("spark.databricks.clusterUsageTags.clusterName")
+    except Exception:
+        COMPUTO = "cluster"
+
+print(f"Usuario: {ME}\nSchema : {CATALOG}.{SCHEMA}\nWorkspace: {HOST}\nCómputo: {COMPUTO}")
+registrar("Cómputo", f"Cómputo para notebooks: {COMPUTO} (sirve para todo el curso)", "🟢")
 
 # COMMAND ----------
 
@@ -121,10 +145,10 @@ except Exception as e:
 try:
     archivos = dbutils.fs.ls(f"/Volumes/{CATALOG}/churn/kb_volume")
     registrar("Datos", "Leer la base de conocimiento (volumen kb_volume)", "🟢" if archivos else "🟡",
-              "El volumen está vacío: pide al administrador que vuelva a ejecutar el Setup.")
+              "El volumen está vacío: pide al administrador que vuelva a ejecutar el Setup.", "A", "material de apoyo")
 except Exception as e:
     registrar("Datos", "Leer la base de conocimiento (volumen kb_volume)", "🟡",
-              f"Se usa solo como material de apoyo. Detalle: {str(e)[:100]}")
+              f"Se usa solo como material de apoyo. Detalle: {str(e)[:100]}", "A", "material de apoyo")
 
 # COMMAND ----------
 
@@ -163,17 +187,27 @@ else:
                   f"Pide al administrador el permiso CAN USE en el warehouse. Detalle: {e}")
     try:
         v = sql_warehouse("SELECT ai_analyze_sentiment('El servicio fue excelente, muy rápido')", WH.id)
-        registrar("IA", "AI Functions en SQL (ai_analyze_sentiment, Ej. 4)", "🟢" if v else "🟡")
+        registrar("IA", "AI Functions en SQL (ai_analyze_sentiment, Ej. 4)", "🟢" if v else "🟡",
+                  "La función respondió vacío: vuelve a ejecutar; si se repite, avisa al instructor.")
     except Exception as e:
         registrar("IA", "AI Functions en SQL (ai_analyze_sentiment, Ej. 4)", "🔴",
                   f"Las AI Functions no están disponibles en esta región o workspace: avisa al instructor. Detalle: {e}")
+    # Basta con que UN modelo responda: en el Ej. 4 y 8 se puede elegir cualquiera de la lista.
+    _ok_ep, _err_ep = [], {}
     for ep in ["databricks-meta-llama-3-3-70b-instruct", "databricks-gpt-oss-120b"]:
         try:
             sql_warehouse(f"SELECT ai_query('{ep}', 'Responde solo: OK')", WH.id)
-            registrar("IA", f"ai_query con el modelo {ep} (Ej. 4 y 8)", "🟢")
+            _ok_ep.append(ep)
         except Exception as e:
-            registrar("IA", f"ai_query con el modelo {ep} (Ej. 4 y 8)", "🟡",
-                      f"Este modelo no responde: en el ejercicio usa otro de la lista. Detalle: {e}")
+            _err_ep[ep] = str(e)[:120]
+    if _ok_ep:
+        registrar("IA", f"ai_query con un modelo de IA (Ej. 4 y 8): responde {', '.join(_ok_ep)}", "🟢")
+        for ep in _err_ep:
+            print(f"ℹ️  {ep} no respondió: en los ejercicios usa {_ok_ep[0]}.")
+    else:
+        registrar("IA", "ai_query con un modelo de IA (Ej. 4 y 8)", "🟡",
+                  f"Ningún modelo de la lista respondió: avisa al instructor. Detalle: {list(_err_ep.values())[0]}",
+                  "A", "Ej. 4 y 8")
 
 # COMMAND ----------
 
@@ -197,8 +231,8 @@ registrar("Agentes", "Genie Agents disponibles (Ej. 5, 7 y 9)", "🟢" if ok els
           f"Pide al administrador habilitar Genie en el workspace. Detalle: {err}")
 
 ok, err = api_ok("GET", "/api/2.0/apps?page_size=1")
-registrar("Apps", "Databricks Apps disponible (Ej. 9)", "🟢" if ok else "🔴",
-          f"Pide al administrador habilitar Databricks Apps en el workspace. Detalle: {err}")
+registrar("Apps", "Databricks Apps disponible (Ej. 9)", "🟢" if ok else "🟡",
+          f"Solo afecta al Ej. 9: pide al administrador habilitar Databricks Apps. Detalle: {err}", "A", "Ej. 9")
 
 # El Unity Gateway responde en la URL del workspace (HOST), con tu identidad.
 import requests
@@ -211,33 +245,50 @@ try:
 except Exception as e:
     ok, err = False, str(e)[:150]
 registrar("IA", "Usar modelos del Unity Gateway (system.ai.gpt-oss-20b, Ej. 9)", "🟢" if ok else "🟡",
-          f"Pide al administrador el permiso EXECUTE en system.ai (lo da el Setup). Detalle: {err}")
+          f"Solo afecta al asistente de la app del Ej. 9: pide al administrador el permiso EXECUTE en system.ai. "
+          f"Detalle: {err}", "A", "Ej. 9")
 
-registrar("Agentes", "Genie One: ábrelo una vez para confirmar el acceso", "🟡",
-          f"Abre {HOST}/one en otra pestaña. Si ves la pantalla de Genie One, todo bien.")
+registrar("Agentes", "Genie One: ábrelo una vez para confirmar el acceso", "ℹ️",
+          f"Abre {HOST}/one en otra pestaña. Si ves la pantalla de Genie One, todo bien.", "I")
 
 # COMMAND ----------
 
 # MAGIC %md
 # MAGIC ## ✅ Resultado
 # MAGIC Copia el bloque de texto de abajo y envíalo a tu administrador o instructor.
+# MAGIC **🟢 Listo** y **🟡 Listo con avisos** significan que puedes participar.
 
 # COMMAND ----------
 
 import pandas as pd
 
-rojos = [r for r in RESULTADOS if r[2] == "🔴"]
-amarillos = [r for r in RESULTADOS if r[2] == "🟡" and not r[1].startswith("Genie One")]
-veredicto = "🔴 FALTA ALGO" if rojos else ("🟡 LISTO CON AVISOS" if amarillos else "🟢 LISTO")
+rojos = [r for r in RESULTADOS if r[2] == "🔴" and r[4] == "E"]
+amarillos = [r for r in RESULTADOS if r[2] == "🟡"]
+if rojos:
+    veredicto = "🔴 FALTA ALGO"
+    frase = "Falta algo esencial: resuélvelo antes del evento (mira la columna 'Qué hacer')."
+elif amarillos:
+    veredicto = "🟡 LISTO CON AVISOS"
+    _af = sorted({r[5] for r in amarillos if r[5]})
+    frase = ("Estás listo: puedes participar en el entrenamiento."
+             + (f" Solo queda limitado: {', '.join(_af)}." if _af else ""))
+else:
+    veredicto = "🟢 LISTO"
+    frase = "Tienes todo para hacer todos los ejercicios. ¡Nos vemos en el evento!"
 
-display(pd.DataFrame(RESULTADOS, columns=["Área", "Verificación", "Estado", "Qué hacer"]))
+print("=" * 60)
+print(f"{veredicto}: {frase}")
+print("=" * 60)
+display(pd.DataFrame([r[:4] for r in RESULTADOS], columns=["Área", "Verificación", "Estado", "Qué hacer"]))
 
 lineas = [
     "From Zero to Hero · Verificación de ambiente",
     f"Usuario   : {ME}",
     f"Schema    : {CATALOG}.{SCHEMA}",
     f"Workspace : {HOST}",
+    f"Cómputo   : {COMPUTO}",
     f"Resultado : {veredicto}",
+    f"            {frase}",
     "-" * 50,
-] + [f"{e} {a} · {n}" for a, n, e, _ in RESULTADOS]
+] + [f"{r[2]} {r[0]} · {r[1]}" for r in RESULTADOS]
 print("\n".join(lineas))

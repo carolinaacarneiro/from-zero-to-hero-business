@@ -21,7 +21,7 @@
 # MAGIC
 # MAGIC ### Qué hace, en orden
 # MAGIC 1. **Prepara la clase**: grupo `fromzerotohero_workshop` (participantes + accesos), catálogo `fromzerotohero`,
-# MAGIC    SQL Warehouse, cluster multiuso y los permisos.
+# MAGIC    SQL Warehouse, cluster multiuso (opcional si usas Serverless) y los permisos.
 # MAGIC 2. **Carga la base COMPARTIDA** `fromzerotohero.churn` (CSV → tablas Delta, `feature_churn`,
 # MAGIC    comentarios + claves, volumen de conocimiento) y da **solo lectura** a la clase.
 # MAGIC 3. **Verifica** cada participante y las funcionalidades de IA del workspace
@@ -34,8 +34,16 @@
 # MAGIC 1. Conecta el notebook a un cómputo **Serverless** (botón **Connect**, arriba a la derecha).
 # MAGIC 2. Ejecuta las **dos primeras celdas de código** (Shift + Enter en cada una): aparecen los campos (arriba del notebook o en el panel lateral **Parameters**).
 # MAGIC 3. En **4. Participantes**, marca a todas las personas del entrenamiento. No cambies los demás campos.
-# MAGIC 4. Haz clic en **Run all**. Al final, la sección **7. Informe final** dice
-# MAGIC    `✅ VERIFICACIONES COMPLETAS` o qué corregir.
+# MAGIC 4. Haz clic en **Run all**. Al final, la sección **7. Informe final** muestra uno de tres resultados:
+# MAGIC
+# MAGIC | Resultado | Significa |
+# MAGIC |---|---|
+# MAGIC | 🟢 **LISTO** | Todo listo: se pueden hacer todos los ejercicios. |
+# MAGIC | 🟡 **LISTO CON AVISOS** | **El entrenamiento se puede hacer.** Algún ejercicio puntual queda limitado (el informe dice cuál y qué hacer). |
+# MAGIC | 🔴 **NO LISTO** | Falta algo esencial (datos, permisos, warehouse o cómputo): hay que corregirlo antes del evento. |
+# MAGIC
+# MAGIC > **¿Serverless o cluster?** Si este notebook corre en **Serverless**, el workspace ya tiene cómputo para
+# MAGIC > todos los notebooks del curso: el cluster multiuso es **opcional** y, si no se puede crear, no es un error.
 # MAGIC 5. **Copia el bloque "Evidencia del Setup"** del final y envíalo a tu equipo de cuenta de Databricks.
 # MAGIC 6. Pide a cada participante que ejecute `00_verificar_ambiente` (en esta misma carpeta) y te envíe su resultado.
 # MAGIC
@@ -95,7 +103,7 @@ GROUP          = "fromzerotohero_workshop"
 WAREHOUSE_NAME = "fromzerotohero_workshop_wh"
 CLUSTER_NAME   = "fromzerotohero_workshop_cluster"
 fq = f"{NOMBRE_CATALOGO}.{NOMBRE_SCHEMA}"
-PREP_CHECK_VERSION = "2.0-fzth"                  # versión de este setup (se muestra en el informe final)
+PREP_CHECK_VERSION = "2.1-fzth"                  # versión de este setup (se muestra en el informe final)
 
 # Origen de los CSV: la carpeta data/ del Git folder del workspace (así el cómputo no necesita salir a Internet). El notebook se ejecuta desde .../00 - Setup y teardown/notebooks,
 # por lo que ../data es la carpeta con los CSV.
@@ -111,6 +119,17 @@ CREATE_CATALOG   = dbutils.widgets.get("create_catalog") == "true"
 MANAGED_LOCATION = dbutils.widgets.get("managed_location").strip()  # ej.: s3://mi-bucket/fromzerotohero
 CREATE_WAREHOUSE = dbutils.widgets.get("create_warehouse") == "true"
 CREATE_CLUSTER   = dbutils.widgets.get("create_cluster") == "true"
+
+# ¿Este notebook corre en Serverless? Si es así, el workspace tiene Serverless para notebooks y el
+# cluster multiuso pasa a ser OPCIONAL (los Ej. 3, 6 y 9 también funcionan en Serverless).
+def _corre_en_serverless():
+    if os.environ.get("IS_SERVERLESS", "").upper() == "TRUE":
+        return True
+    try:
+        return not spark.conf.get("spark.databricks.clusterUsageTags.clusterId")
+    except Exception:
+        return True  # en Serverless esta configuración de cluster no existe
+SERVERLESS_NB = _corre_en_serverless()
 ATTENDEES = [a.strip() for a in dbutils.widgets.get("attendees").split(",")
              if a.strip() and a.strip() != _PICK_ATT]
 
@@ -128,7 +147,8 @@ nice_print("Base compart.", fq)
 nice_print("Origen CSV", CSV_BASE)
 nice_print("Grupo", GROUP)
 nice_print("Warehouse", WAREHOUSE_NAME, CREATE_WAREHOUSE)
-nice_print("Cluster", CLUSTER_NAME, CREATE_CLUSTER)
+nice_print("Cluster", CLUSTER_NAME + (" (opcional)" if SERVERLESS_NB else ""), CREATE_CLUSTER)
+nice_print("Cómputo actual", "Serverless" if SERVERLESS_NB else "cluster clásico")
 print(f"Participantes ({len(ATTENDEES)}):".rjust(16), *[f"\t\t- {a}" for a in ATTENDEES], sep="\n")
 
 # COMMAND ----------
@@ -252,9 +272,24 @@ try:
         GROUP_ID = _found[0]["id"]
         print(f"{OK} Grupo de cuenta '{GROUP}' ya existe (id {GROUP_ID}).")
     else:
-        GROUP_ID = _acct_scim("POST", "/Groups",
-            body={"schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"], "displayName": GROUP})["id"]
-        print(f"{OK} Grupo de cuenta '{GROUP}' creado (id {GROUP_ID}).")
+        try:
+            GROUP_ID = _acct_scim("POST", "/Groups",
+                body={"schemas": ["urn:ietf:params:scim:schemas:core:2.0:Group"], "displayName": GROUP})["id"]
+            print(f"{OK} Grupo de cuenta '{GROUP}' creado (id {GROUP_ID}).")
+        except Exception as _ce:
+            # La búsqueda de la cuenta a veces tarda en reflejar un grupo que ya existe: lo buscamos de nuevo.
+            if "already exists" not in str(_ce).lower() and "Conflict" not in type(_ce).__name__:
+                raise
+            GROUP_ID = None
+            for _ in range(6):
+                time.sleep(5)
+                _found = _acct_scim("GET", "/Groups", query={"filter": f'displayName eq "{GROUP}"'}).get("Resources") or []
+                if _found:
+                    GROUP_ID = _found[0]["id"]
+                    break
+            if not GROUP_ID:
+                raise
+            print(f"{OK} Grupo de cuenta '{GROUP}' ya existe (id {GROUP_ID}).")
 
     # Asignar el grupo a ESTE workspace (necesario para ACLs de warehouse/cluster y visibilidad).
     w.api_client.do("PUT", f"/api/2.0/preview/permissionassignments/principals/{GROUP_ID}",
@@ -391,7 +426,7 @@ if WAREHOUSE_ID:
 # COMMAND ----------
 
 if "fq" not in globals(): raise RuntimeError("Faltan las celdas del inicio (la sesión se reinició o se ejecutó esta celda sola). Haz clic en Run all, arriba, para ejecutar el notebook desde el principio.")
-# --- 3e. Cluster multiuso (notebooks: Setup, Ej. 03, Ej. 06) -----------------
+# --- 3e. Cluster multiuso (opcional con Serverless; alternativa para los Ej. 3, 6 y 9) -----------------
 def ensure_cluster(name):
     existing = next((c for c in w.clusters.list() if c.cluster_name == name), None)
     if existing:
@@ -413,11 +448,16 @@ if CREATE_CLUSTER:
         CLUSTER_ID, _st = ensure_cluster(CLUSTER_NAME)
         print(f"{OK} Cluster '{CLUSTER_NAME}' {_st} (id {CLUSTER_ID}). Se detiene automáticamente cuando está inactivo.")
     except Exception as e:
-        print(f"{NO} No fue posible crear el cluster '{CLUSTER_NAME}': {e}")
+        if SERVERLESS_NB:
+            print(f"ℹ️  No se creó el cluster '{CLUSTER_NAME}' (es opcional): los notebooks usarán Serverless. "
+                  f"Detalle: {str(e)[:160]}")
+        else:
+            print(f"{NO} No fue posible crear el cluster '{CLUSTER_NAME}': {e}")
 else:
     CLUSTER_ID = next((c.cluster_id for c in w.clusters.list() if c.cluster_name == CLUSTER_NAME), None)
-    print(f"{OK if CLUSTER_ID else NO} Cluster '{CLUSTER_NAME}' "
-          f"{'encontrado' if CLUSTER_ID else 'no encontrado'} (creación omitida).")
+    print(f"{OK if CLUSTER_ID else ('ℹ️ ' if SERVERLESS_NB else NO)} Cluster '{CLUSTER_NAME}' "
+          f"{'encontrado' if CLUSTER_ID else 'no encontrado'} (creación omitida"
+          f"{'; no hace falta: los notebooks usarán Serverless' if SERVERLESS_NB and not CLUSTER_ID else ''}).")
 
 if CLUSTER_ID:
     try:
@@ -559,7 +599,7 @@ except Exception as e:
 # MAGIC | CREATE SCHEMA | `CREATE SCHEMA` en el catálogo (schema personal) | 01, 03, 07 |
 # MAGIC | Lectura base churn | `SELECT` en el schema `churn` compartido | 01-07 |
 # MAGIC | Warehouse CAN USE | `CAN_USE` en el SQL Warehouse | 01, 02, 04, 05, 06 |
-# MAGIC | Cluster CAN ATTACH | `CAN_ATTACH_TO` en el cluster | 00, 03, 07 (notebooks) |
+# MAGIC | Cluster CAN ATTACH | `CAN_ATTACH_TO` en el cluster | 03, 06, 09 **solo si no hay Serverless** (con Serverless es informativo: `➖`) |
 
 # COMMAND ----------
 
@@ -638,7 +678,11 @@ for email in ATTENDEES:
 
     ok = acl_has_permission(CLUSTER_ACL, email, groups, {"CAN_ATTACH_TO", "CAN_RESTART", "CAN_MANAGE"})
     row["Cluster CAN ATTACH"] = OK if ok else (NO if ok is False else ERR)
-    if ok is False:
+    if SERVERLESS_NB:
+        # Con Serverless el cluster es opcional: se muestra, pero no cuenta como falla del participante.
+        if not ok:
+            row["Cluster CAN ATTACH"] = NA
+    elif ok is False:
         note(email, "Cluster CAN ATTACH", NO, f"Ningún CAN_ATTACH_TO en el cluster '{CLUSTER_NAME}'")
     elif ok is None:
         note(email, "Cluster CAN ATTACH", ERR, f"Cluster '{CLUSTER_NAME}' no encontrado / ACL ilegible")
@@ -647,7 +691,8 @@ for email in ATTENDEES:
 
 matrix_df = pd.DataFrame.from_dict(matrix_rows, orient="index", columns=COLUMNS)
 matrix_df.index.name = "Participante"
-print(f"Verificados {len(ATTENDEES)} participante(s). Leyenda: {OK} ok  {NO} ausente  {ERR} indeterminado  {NA} n/a")
+print(f"Verificados {len(ATTENDEES)} participante(s). Leyenda: {OK} ok  {NO} ausente  {ERR} indeterminado  {NA} n/a"
+      + ("  (cluster: no hace falta, los notebooks usan Serverless)" if SERVERLESS_NB else ""))
 display(matrix_df.reset_index())
 
 # COMMAND ----------
@@ -670,11 +715,11 @@ else:
 # MAGIC Funcionalidades del **workspace completo** (no por participante) que usa el entrenamiento:
 # MAGIC | Funcionalidad | Señal | Necesaria por |
 # MAGIC |---|---|---|
-# MAGIC | Model Serving / Foundation Model APIs | `serving_endpoints.list()` funciona vs `NotFound` | 4 (AI Functions) |
-# MAGIC | Endpoints del `ai_query` (Ej. 4 y 8) | `databricks-meta-llama-3-3-70b-instruct` y `databricks-gpt-oss-120b` presentes | 4, 8 |
-# MAGIC | Genie Agents | `GET /api/2.0/genie/spaces` responde | 5, 7, 9 |
-# MAGIC | Databricks Apps | `GET /api/2.0/apps` responde | 9 |
-# MAGIC | Unity Gateway (model services) | una llamada real a `system.ai.gpt-oss-20b` responde | 9 |
+# MAGIC | Model Serving / Foundation Model APIs | `serving_endpoints.list()` funciona vs `NotFound` | 4, 8 (AI Functions) · **esencial** |
+# MAGIC | Endpoints del `ai_query` (Ej. 4 y 8) | `databricks-meta-llama-3-3-70b-instruct` y `databricks-gpt-oss-120b` presentes | 4, 8 · aviso (se puede usar otro modelo) |
+# MAGIC | Genie Agents | `GET /api/2.0/genie/spaces` responde | 5, 7, 9 · **esencial** |
+# MAGIC | Databricks Apps | `GET /api/2.0/apps` responde | 9 · aviso |
+# MAGIC | Unity Gateway (model services) | una llamada real a `system.ai.gpt-oss-20b` responde | 9 · aviso |
 # MAGIC
 # MAGIC > El registro del modelo en UC (Ej. 6) usa el Model Registry de Unity Catalog, inherente a
 # MAGIC > workspaces con UC, sin sondeo dedicado. El Ej. 6 **no** crea endpoint de serving.
@@ -766,8 +811,16 @@ display(pd.DataFrame([{"Funcionalidad": _l, "Estado": _sym(_v)} for _l, _v in fe
 
 # MAGIC %md
 # MAGIC ## 7. Informe final
-# MAGIC Un único ✅ / ❌ por ítem preparado o verificado (⚠️ = no fue posible determinarlo).
-# MAGIC Incluye las funcionalidades de IA de la sección 6: si falta alguna, el entorno queda NO LISTO.
+# MAGIC Un ✅ / ❌ por ítem (⚠️ = no fue posible determinarlo). Cada ítem es de uno de tres tipos:
+# MAGIC
+# MAGIC | Tipo | Si falla | Ejemplos |
+# MAGIC |---|---|---|
+# MAGIC | **Esencial** | 🔴 **NO LISTO**: corregir antes del evento | datos, permisos del grupo, SQL Warehouse, cómputo para notebooks, Genie Agents, AI Functions |
+# MAGIC | **Aviso** | 🟡 **LISTO CON AVISOS**: el entrenamiento se puede hacer; un ejercicio queda limitado | Databricks Apps y Unity Gateway (Ej. 9), modelos del `ai_query` (Ej. 4) |
+# MAGIC | **Informativo** | No cambia el resultado | el cluster multiuso cuando el workspace tiene **Serverless** |
+# MAGIC
+# MAGIC Un ítem esencial que **no se pudo determinar** (⚠️) cuenta como aviso: lo confirma de verdad la
+# MAGIC verificación de cada participante (`00_verificar_ambiente`).
 
 # COMMAND ----------
 
@@ -827,49 +880,104 @@ if ATTENDEES:
 else:
     _attendees_ok = None
 
-report = [
-    ("Grupo del workshop existe y fue asignado", _account_group_exists(GROUP)),
-    ("Derechos del grupo (workspace + Databricks SQL)", {"workspace-access", "databricks-sql-access"}.issubset(GROUP_ENTITLEMENTS.get(GROUP, set()))),
-    ("Catálogo existe", _catalog_exists),
-    ("Permisos del catálogo para el grupo (USE CATALOG + CREATE SCHEMA)", _group_has_uc("catalog", NOMBRE_CATALOGO, GROUP, {"USE_CATALOG", "CREATE_SCHEMA"})),
-    ("Base churn cargada (2000 clientes / 1253 tickets / churn 0.27)", _base_ok),
-    ("Lectura de la base churn para el grupo (USE SCHEMA + SELECT, solo lectura)", _schema_grants),
-    ("Lectura del volumen kb_volume para el grupo (READ VOLUME)", _volume_grants),
-    ("USE SCHEMA + EXECUTE en system.ai para el grupo (Ej. 9)", _group_has_uc("schema", "system.ai", GROUP, {"USE_SCHEMA", "EXECUTE"})),
-    ("SQL Warehouse existe", WAREHOUSE is not None),
-    ("CAN_USE del warehouse otorgado al grupo", _group_in_acl(WAREHOUSE_ACL, GROUP, {"CAN_USE", "CAN_MANAGE"})),
-    ("Cluster multiuso existe", CLUSTER is not None),
-    ("CAN_ATTACH_TO del cluster otorgado al grupo", _group_in_acl(CLUSTER_ACL, GROUP, {"CAN_ATTACH_TO", "CAN_MANAGE"})),
-    (f"Los {len(ATTENDEES)} participante(s) pasan todas las verificaciones", _attendees_ok),
-]
-report += feature_report  # las funcionalidades de IA (sección 6) bloquean el veredicto
-
-_all_ok = all(v is True for _, v in report)
-print("=" * 70)
-if _all_ok:
-    print(f"{OK} VERIFICACIONES COMPLETAS: base compartida cargada y los {len(ATTENDEES)} participante(s) "
-          f"habilitados. Entorno listo: ya pueden iniciar el entrenamiento. 🎉")
+# Cada ítem: (etiqueta, valor True/False/None, tipo, ejercicio afectado, qué hacer)
+#   tipo "E" = esencial · "A" = aviso (un ejercicio limitado) · "I" = informativo (no cuenta)
+_cluster_acl_ok = _group_in_acl(CLUSTER_ACL, GROUP, {"CAN_ATTACH_TO", "CAN_MANAGE"})
+if SERVERLESS_NB:
+    _computo_label, _computo_ok = "Cómputo para notebooks: Serverless", True
 else:
-    print(f"{NO} ENTORNO NO LISTO: uno o más ítems están ❌/⚠️ abajo. Corrige la causa y vuelve a ejecutar "
-          f"el notebook completo antes del entrenamiento (detalles por participante en la sección 5b).")
+    _computo_label = f"Cómputo para notebooks: cluster '{CLUSTER_NAME}' (el workspace no usa Serverless)"
+    _computo_ok = _cluster_acl_ok if CLUSTER is not None else False
+_feat = dict(feature_report)
+
+report = [
+    ("Grupo del workshop existe y fue asignado", _account_group_exists(GROUP), "E", "todos",
+     "Ejecuta el Setup con un usuario administrador de cuenta"),
+    ("Derechos del grupo (workspace + Databricks SQL)", {"workspace-access", "databricks-sql-access"}.issubset(GROUP_ENTITLEMENTS.get(GROUP, set())), "E", "todos",
+     "Settings → Identity and access → Groups → fromzerotohero_workshop → Entitlements"),
+    ("Catálogo existe", _catalog_exists, "E", "todos", "Revisa la sección 3 (crear catálogo / ubicación gestionada)"),
+    ("Permisos del catálogo para el grupo (USE CATALOG + CREATE SCHEMA)", _group_has_uc("catalog", NOMBRE_CATALOGO, GROUP, {"USE_CATALOG", "CREATE_SCHEMA"}), "E", "todos",
+     "Vuelve a ejecutar el Setup (Run all)"),
+    ("Base churn cargada (2000 clientes / 1253 tickets / churn 0.27)", _base_ok, "E", "todos", "Revisa la sección 4 y vuelve a ejecutar el Setup"),
+    ("Lectura de la base churn para el grupo (USE SCHEMA + SELECT, solo lectura)", _schema_grants, "E", "todos", "Vuelve a ejecutar el Setup (Run all)"),
+    ("SQL Warehouse existe", WAREHOUSE is not None, "E", "Ej. 1, 2, 4, 5", "Revisa la sección 3 (crear SQL Warehouse)"),
+    ("CAN_USE del warehouse otorgado al grupo", _group_in_acl(WAREHOUSE_ACL, GROUP, {"CAN_USE", "CAN_MANAGE"}), "E", "Ej. 1, 2, 4, 5", "Vuelve a ejecutar el Setup (Run all)"),
+    (_computo_label, _computo_ok, "E", "Ej. 3, 6, 9",
+     "Habilita Serverless para notebooks o deja '3. Crear cluster multiuso' en true y vuelve a ejecutar"),
+    ("Cluster multiuso existe" + (" (opcional: hay Serverless)" if SERVERLESS_NB else ""), CLUSTER is not None, "I", "", ""),
+    ("CAN_ATTACH_TO del cluster otorgado al grupo" + (" (opcional: hay Serverless)" if SERVERLESS_NB else ""), _cluster_acl_ok, "I", "", ""),
+    (f"Los {len(ATTENDEES)} participante(s) pasan todas las verificaciones", _attendees_ok, "E", "todos",
+     "Mira la sección 5b: dice qué le falta a cada participante"),
+    ("Model Serving / Foundation Model APIs: AI Functions (Ej. 4)", _feat["Model Serving / Foundation Model APIs: AI Functions (Ej. 4)"], "E", "Ej. 4, 8",
+     "Las AI Functions no están disponibles en esta región o workspace: avisa a tu equipo de Databricks"),
+    ("Genie Agents (Ej. 5, 7, 9)", _feat["Genie Agents (Ej. 5, 7, 9)"], "E", "Ej. 5, 7, 9",
+     "Habilita Genie en el workspace (Settings → Previews / Workspace settings)"),
+    ("Lectura del volumen kb_volume para el grupo (READ VOLUME)", _volume_grants, "A", "material de apoyo",
+     "Vuelve a ejecutar el Setup (Run all)"),
+    ("Endpoints del ai_query del Ej. 4 (llama-3-3-70b + gpt-oss-120b)", _feat["Endpoints del ai_query del Ej. 4 (llama-3-3-70b + gpt-oss-120b)"], "A", "Ej. 4",
+     "En el ejercicio, usa otro modelo de la página Serving"),
+    ("Databricks Apps (Ej. 9)", _feat["Databricks Apps (Ej. 9)"], "A", "Ej. 9", "Habilita Databricks Apps en el workspace"),
+    ("Unity Gateway: modelo system.ai.gpt-oss-20b (Ej. 9)", _feat["Unity Gateway: modelo system.ai.gpt-oss-20b (Ej. 9)"], "A", "Ej. 9",
+     "El asistente de la app del Ej. 9 puede no responder; el resto del curso no lo usa"),
+    ("USE SCHEMA + EXECUTE en system.ai para el grupo (Ej. 9)", _group_has_uc("schema", "system.ai", GROUP, {"USE_SCHEMA", "EXECUTE"}), "A", "Ej. 9",
+     "Un administrador del metastore ejecuta: GRANT USE SCHEMA, EXECUTE ON SCHEMA system.ai TO `fromzerotohero_workshop`"),
+]
+
+
+def veredicto(items):
+    """Devuelve (resultado, bloqueos, avisos). Función pura: no depende del workspace."""
+    bloqueos = [it for it in items if it[2] == "E" and it[1] is False]
+    avisos = [it for it in items if (it[2] == "A" and it[1] is not True) or (it[2] == "E" and it[1] is None)]
+    resultado = "🔴 NO LISTO" if bloqueos else ("🟡 LISTO CON AVISOS" if avisos else "🟢 LISTO")
+    return resultado, bloqueos, avisos
+
+
+RESULTADO, BLOQUEOS, AVISOS = veredicto(report)
+_all_ok = not BLOQUEOS  # compatibilidad: True = se puede hacer el entrenamiento
+_TIPO = {"E": "Esencial", "A": "Aviso", "I": "Informativo"}
+
 print("=" * 70)
-display(pd.DataFrame([{"Ítem": "Versión", "Estado": PREP_CHECK_VERSION}] +
-                     [{"Ítem": label, "Estado": _sym(val)} for label, val in report], columns=["Ítem", "Estado"]))
+if RESULTADO.endswith("NO LISTO"):
+    print(f"{RESULTADO}: falta algo esencial. Corrígelo y vuelve a hacer Run all antes del evento:")
+    for l, _v, _t, af, qh in BLOQUEOS:
+        print(f"   - {l} ({af}) → {qh}")
+elif AVISOS:
+    print(f"{RESULTADO}: el entrenamiento SE PUEDE HACER con los {len(ATTENDEES)} participante(s). "
+          f"Solo queda limitado:")
+    for l, v, _t, af, qh in AVISOS:
+        print(f"   - {af}: {l}{' (no se pudo confirmar)' if v is None else ''} → {qh}")
+else:
+    print(f"{RESULTADO}: base compartida cargada y los {len(ATTENDEES)} participante(s) habilitados. "
+          f"Se pueden hacer todos los ejercicios. 🎉")
+print(f"Cómputo para notebooks: {'Serverless' if SERVERLESS_NB else 'cluster ' + CLUSTER_NAME}")
+print("=" * 70)
+display(pd.DataFrame([{"Ítem": "Versión", "Estado": PREP_CHECK_VERSION, "Tipo": "", "Qué hacer": ""}] +
+                     [{"Ítem": l, "Estado": (_sym(v) if t != "I" or v else NA), "Tipo": _TIPO[t] + (f" · {af}" if af else ""),
+                       "Qué hacer": "" if v is True else qh} for l, v, t, af, qh in report],
+                     columns=["Ítem", "Estado", "Tipo", "Qué hacer"]))
 
 # COMMAND ----------
 
 # MAGIC %md
 # MAGIC ## 8. Evidencia del Setup
 # MAGIC Copia este bloque y envíalo a tu equipo de cuenta de Databricks.
+# MAGIC **LISTO** y **LISTO CON AVISOS** significan que el entrenamiento se puede hacer.
 
 # COMMAND ----------
 
 if "fq" not in globals(): raise RuntimeError("Faltan las celdas del inicio (la sesión se reinició o se ejecutó esta celda sola). Haz clic en Run all, arriba, para ejecutar el notebook desde el principio.")
-print("\n".join([
+_lineas = [
     "From Zero to Hero · Evidencia del Setup",
-    f"Workspace     : {_ws_url}",
-    f"Versión setup : {PREP_CHECK_VERSION}",
-    f"Participantes : {len(ATTENDEES)}",
-    f"Resultado     : {'✅ VERIFICACIONES COMPLETAS' if _all_ok else '❌ ENTORNO NO LISTO'}",
-    "-" * 50,
-] + [f"{_sym(v)} {label}" for label, v in report]))
+    f"Workspace         : {_ws_url}",
+    f"Versión setup     : {PREP_CHECK_VERSION}",
+    f"Participantes     : {len(ATTENDEES)}",
+    f"Cómputo notebooks : {'Serverless' if SERVERLESS_NB else 'cluster ' + CLUSTER_NAME}",
+    f"Resultado         : {RESULTADO}"
+    + {"🟢": " (todos los ejercicios)", "🟡": " (el entrenamiento se puede hacer)", "🔴": " (corregir antes del evento)"}[RESULTADO[0]],
+]
+if BLOQUEOS:
+    _lineas += ["Bloqueos:"] + [f"  - {l} ({af})" for l, _v, _t, af, _q in BLOQUEOS]
+if AVISOS:
+    _lineas += ["Avisos (no impiden participar):"] + [f"  - {af}: {l}" for l, _v, _t, af, _q in AVISOS]
+_lineas += ["-" * 50] + [f"{_sym(v) if t != 'I' or v else NA} {l}" for l, v, t, _a, _q in report]
+print("\n".join(_lineas))

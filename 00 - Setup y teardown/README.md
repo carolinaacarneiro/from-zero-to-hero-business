@@ -30,7 +30,8 @@ Esta página es para **dos personas**:
 | **Catálogo `fromzerotohero`** | El "armario" del curso. Adentro está la base compartida `churn` y el schema personal de cada participante. |
 | **Grupo `fromzerotohero_workshop`** | El grupo con todos los participantes. Los permisos se dan al grupo, no persona por persona. |
 | **SQL Warehouse** | El motor que ejecuta las consultas SQL, los dashboards y las alertas. |
-| **Cluster** | Un cómputo para ejecutar notebooks (Ej. 3, 6 y 9). |
+| **Serverless** | El cómputo que Databricks enciende por ti en segundos para ejecutar notebooks. Es la opción recomendada para todo el curso. |
+| **Cluster** | Un cómputo propio para ejecutar notebooks. **Opcional**: solo hace falta si tu workspace no tiene Serverless. |
 | **Git folder** | Una carpeta del workspace conectada a este repositorio de GitHub. |
 
 ---
@@ -52,7 +53,7 @@ Esta página es para **dos personas**:
 2. Crea el catálogo **`fromzerotohero`**
 3. Crea el cómputo de la clase:
     - SQL Warehouse **`fromzerotohero_workshop_wh`** (serverless, con apagado automático a los 30 min)
-    - Cluster multiuso **`fromzerotohero_workshop_cluster`** (se apaga solo cuando nadie lo usa)
+    - Cluster multiuso **`fromzerotohero_workshop_cluster`** (se apaga solo cuando nadie lo usa). Es **opcional**: si el workspace tiene Serverless y el cluster no se puede crear, no es un error
 4. Da los permisos al grupo:
     - `USE CATALOG` + `CREATE SCHEMA` en el catálogo (cada participante crea su propio schema)
     - `USE SCHEMA` + `EXECUTE` en `system.ai` (modelos de IA del Ej. 9)
@@ -85,7 +86,10 @@ Esta página es para **dos personas**:
 3. Ejecuta las **dos primeras celdas de código**: haz clic dentro de cada una y presiona **Shift + Enter**. Aparecen unos campos (widgets) (arriba del notebook o en el panel lateral **Parameters**)
 4. En el campo **4. Participantes**, marca a todas las personas del entrenamiento (si el workspace tiene más de 1.024 usuarios, el campo es de texto: escribe los e-mails separados por coma). No cambies los demás campos, salvo **1b. Ubicación gestionada** si tu administrador de la nube te indicó una ruta de almacenamiento
 5. Haz clic en **Run all** (arriba a la derecha) y espera de 5 a 10 minutos
-6. ✅ Al final, la sección **7. Informe final** debe decir **`✅ VERIFICACIONES COMPLETAS`**
+6. ✅ Al final, la sección **7. Informe final** muestra uno de tres resultados:
+    - 🟢 **LISTO**: se pueden hacer todos los ejercicios
+    - 🟡 **LISTO CON AVISOS**: **el entrenamiento se puede hacer**; algún ejercicio puntual (por ejemplo, el Ej. 9) queda limitado y el informe dice qué hacer
+    - 🔴 **NO LISTO**: falta algo esencial (datos, permisos, warehouse o cómputo): corrígelo y vuelve a hacer **Run all**
 7. Copia el bloque de la sección **8. Evidencia del Setup** y envíalo a tu equipo de cuenta de Databricks
 
 **Paso 3: Pedir la verificación a cada participante**
@@ -98,8 +102,10 @@ Envía a cada participante el enlace de este repositorio y pídele que siga la s
 | `El workspace no puede escribir en el almacenamiento del catálogo` (o un error 403 de almacenamiento) | El catálogo quedó en el almacenamiento raíz del metastore, donde este workspace no puede escribir. Elimina el catálogo `fromzerotohero` (si está vacío), completa el campo **1b. Ubicación gestionada** con una ruta de una External Location del workspace (**Catalog → External Data → External Locations**, ej.: `s3://mi-bucket/fromzerotohero`) y vuelve a hacer **Run all** |
 | `Aprovisionar el grupo a nivel de cuenta requiere ADMIN DE CUENTA` | Ejecuta el notebook con un usuario **administrador de cuenta**, o crea el grupo `fromzerotohero_workshop` en la consola de la cuenta y asígnalo al workspace |
 | `no encontrado como usuario de cuenta` para un participante | Esa persona no está en la cuenta de Databricks. Agrégala al workspace (**Settings → Identity and access → Users → Add user**) y vuelve a ejecutar |
-| ❌ en **Endpoints del ai_query** | Esos modelos no están en tu región. Avisa al instructor: en el Ej. 4 se usa otro modelo de la lista |
-| ❌ en **Genie Agents**, **Databricks Apps** o **Unity Gateway** | La funcionalidad no está habilitada en el workspace. Habilítala en **Settings → Previews** o consulta a tu equipo de cuenta |
+| ❌ en **Cluster multiuso existe** | Si el Setup corrió en **Serverless**, es solo informativo: los notebooks del curso usan Serverless y el resultado no cambia |
+| ❌ en **Endpoints del ai_query** | Esos modelos no están en tu región. Es un aviso: en el Ej. 4 se usa otro modelo de la lista |
+| ❌ en **Genie Agents** | Genie no está habilitado en el workspace (es esencial: Ej. 5, 7 y 9). Habilítalo en **Settings → Previews** o consulta a tu equipo de cuenta |
+| ❌ en **Databricks Apps** o **Unity Gateway** | Solo afecta al Ej. 9 (aviso). Habilítalos en **Settings → Previews** o consulta a tu equipo de cuenta |
 | La celda de carga dice `No se encontró la carpeta de CSV` | Abriste el notebook fuera del Git folder. Vuelve al Paso 1 y abre el notebook desde la carpeta clonada |
 
 > **Genie One** (Ej. 7) se abre desde el selector de apps (arriba a la derecha) → **Genie One**, o en `https://<tu-workspace>/one`. Ábrelo una vez antes del evento para confirmar que está disponible.
@@ -112,11 +118,11 @@ Envía a cada participante el enlace de este repositorio y pídele que siga la s
 1. Abre el workspace de Databricks de tu empresa
 2. Si tu administrador te compartió el **Git folder** del curso, ábrelo. Si no, clónalo como en el **Paso 1** de arriba (**Workspace → Create → Git folder**)
 3. Abre **`00 - Setup y teardown` → `notebooks` → `00_verificar_ambiente`**
-4. Arriba a la derecha, haz clic en **Connect** y elige **`fromzerotohero_workshop_cluster`** (o **Serverless**)
+4. Arriba a la derecha, haz clic en **Connect** y elige **Serverless** (si tu workspace no lo tiene, elige **`fromzerotohero_workshop_cluster`**)
 5. Ejecuta la celda del **Paso 0** (Shift + Enter): aparece el campo **Tu schema** (arriba del notebook o en el panel lateral **Parameters**). **No eliges un schema existente: escribes el nombre del tuyo** y el notebook lo crea
 6. Escribe tu schema: **1.ª letra de tu nombre + primer apellido**, en minúsculas y sin acentos (ej.: *Gabriel García* → `ggarcia`). **Anótalo**: lo vas a usar en todos los módulos
 7. Haz clic en **Run all**
-8. ✅ Al final verás tu resultado (🟢 Listo · 🟡 Listo con avisos · 🔴 Falta algo). **Copia el bloque de resumen** y envíalo a tu administrador o instructor
+8. ✅ Al final verás tu resultado (🟢 Listo · 🟡 Listo con avisos · 🔴 Falta algo). **🟢 y 🟡 significan que puedes participar.** **Copia el bloque de resumen** y envíalo a tu administrador o instructor
 
 > 💡 La verificación también crea tu schema personal `fromzerotohero.<tu_schema>`: tu espacio de trabajo para todo el curso.
 
